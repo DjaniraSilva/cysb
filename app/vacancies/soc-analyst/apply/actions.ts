@@ -2,21 +2,30 @@
 import { redirect } from "next/navigation";
 import { supabaseAdmin } from "@/lib/supabase";
 import { CV_BUCKET, cvStoragePath, validateCv } from "@/lib/cv";
+import { tooManyApplications, tooManyForEmail, validateApplicant } from "@/lib/applicant";
 
 const APPLY_URL = "/vacancies/soc-analyst/apply";
-const MIN_AGE = 18; // совершеннолетие
-const MAX_AGE = 100;
 
 export async function submitApplication(formData: FormData) {
+  // 0. Поле-ловушка для роботов: человек его не видит и не заполняет.
+  //    Роботу показываем «успех», но ничего не сохраняем.
+  if (String(formData.get("website") ?? "").trim() !== "") {
+    redirect(`${APPLY_URL}?sent=1`);
+  }
+
   // 1. Согласие на обработку персональных данных обязательно
   if (formData.get("consent") !== "on") {
     redirect(`${APPLY_URL}?error=1`);
   }
 
-  // 2. Проверка возраста на сервере (проверка в браузере обойти легко)
-  const age = Number(formData.get("age"));
-  if (!Number.isInteger(age) || age < MIN_AGE || age > MAX_AGE) {
-    redirect(`${APPLY_URL}?error=1`);
+  // 2. Проверка имени, e-mail и возраста на сервере (проверку в браузере обойти легко)
+  const applicant = validateApplicant(
+    String(formData.get("full_name") ?? ""),
+    String(formData.get("email") ?? ""),
+    Number(formData.get("age")),
+  );
+  if (!applicant.ok) {
+    redirect(`${APPLY_URL}?error=data`);
   }
 
   // 3. Проверка файла резюме до создания кандидата
@@ -28,6 +37,26 @@ export async function submitApplication(formData: FormData) {
   }
 
   const sb = supabaseAdmin();
+
+  // 4. Общий предел числа заявок в час: защита от массовой отправки роботами
+  const since = new Date(Date.now() - 3600 * 1000).toISOString();
+  const { count } = await sb
+    .from("candidates")
+    .select("id", { count: "exact", head: true })
+    .gte("created_at", since);
+  if (tooManyApplications(count ?? 0)) {
+    redirect(`${APPLY_URL}?error=busy`);
+  }
+
+  // 5. Не более 3 заявок с одного адреса электронной почты
+  const { count: sameEmail } = await sb
+    .from("candidates")
+    .select("id", { count: "exact", head: true })
+    .eq("email", applicant.email);
+  if (tooManyForEmail(sameEmail ?? 0)) {
+    redirect(`${APPLY_URL}?error=duplicate`);
+  }
+
   const { data: v } = await sb
     .from("vacancies")
     .select("id")
@@ -36,9 +65,9 @@ export async function submitApplication(formData: FormData) {
   const { data: c } = await sb
     .from("candidates")
     .insert({
-      full_name: String(formData.get("full_name")),
-      email: String(formData.get("email")),
-      age,
+      full_name: applicant.name,
+      email: applicant.email,
+      age: applicant.age,
       consent_given: true,
       consent_at: new Date().toISOString(),
     })
@@ -48,7 +77,7 @@ export async function submitApplication(formData: FormData) {
     redirect(`${APPLY_URL}?error=1`);
   }
 
-  // 4. Загрузка резюме в закрытое хранилище Supabase Storage
+  // 6. Загрузка резюме в закрытое хранилище Supabase Storage
   let cvPath: string | null = null;
   if (file && check && check.ok) {
     cvPath = cvStoragePath(c.id, check.ext);
@@ -61,7 +90,7 @@ export async function submitApplication(formData: FormData) {
     }
   }
 
-  // 5. Сама заявка
+  // 7. Сама заявка
   const { error: appError } = await sb.from("applications").insert({
     candidate_id: c.id,
     vacancy_id: v.id,

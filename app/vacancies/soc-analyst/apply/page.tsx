@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { submitApplication } from "./actions";
+import { SubmitButton } from "./SubmitButton";
 
 // Тексты сообщений об ошибках по коду из адреса страницы
 const ERROR_TEXT: Record<string, string> = {
@@ -7,6 +8,9 @@ const ERROR_TEXT: Record<string, string> = {
   type: "Резюме должно быть в формате PDF или DOCX.",
   size: "Файл резюме слишком большой (максимум 4 МБ).",
   upload: "Не удалось загрузить резюме. Попробуйте ещё раз.",
+  data: "Проверьте фамилию и имя, электронную почту и возраст (от 18 до 100 лет).",
+  duplicate: "С этого адреса электронной почты уже получено максимальное число заявок (3).",
+  busy: "Сейчас принимается слишком много заявок. Попробуйте позже.",
 };
 
 async function Notice({
@@ -46,7 +50,7 @@ export default function Page({
         </Suspense>
         <label className="mt-5 block">
           Фамилия и имя
-          <input name="full_name" required className={input} />
+          <input name="full_name" required minLength={2} maxLength={100} className={input} />
         </label>
         <div className="mt-4 flex gap-4">
           <label className="flex-1">
@@ -55,7 +59,7 @@ export default function Page({
           </label>
           <label className="w-32">
             Возраст
-            <input name="age" type="number" min={18} required className={input} />
+            <input name="age" type="number" min={18} max={100} required className={input} />
           </label>
         </div>
         <label className="mt-4 block">
@@ -66,9 +70,14 @@ export default function Page({
           <input name="consent" type="checkbox" required className="mt-1 h-5 w-5" />
           Я согласен(на) на обработку моих персональных данных. Данные хранятся 30 дней, после чего удаляются автоматически.
         </label>
-        <button className="mt-6 rounded-md bg-white px-6 py-3 font-semibold text-black">
-          Отправить заявку
-        </button>
+        {/* Скрытое поле-ловушка: люди его не видят, а роботы заполняют */}
+        <div aria-hidden="true" className="absolute left-[-9999px] h-0 w-0 overflow-hidden">
+          <label>
+            Не заполняйте это поле
+            <input name="website" tabIndex={-1} autoComplete="off" />
+          </label>
+        </div>
+        <SubmitButton />
       </form>
     </main>
   );
